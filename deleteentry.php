@@ -62,7 +62,7 @@ if (!$diary = $DB->get_record('diary', ['id' => $cm->instance])) {
     throw new moodle_exception(get_string('incorrectcourseid', 'diary'));
 }
 
-if (!$entry = $DB->get_record('diary_entries', ['id' => $firstkey])) {
+if (!$entry = $DB->get_record('diary_entries', ['id' => $firstkey, 'diary' => $diary->id])) {
     throw new moodle_exception(get_string('incorrectcourseid', 'diary'));
 }
 
@@ -87,7 +87,9 @@ if ($taginststodel) {
 }
 
 // Delete the diary entry itself.
+\core_grading\privacy\provider::delete_instance_data($context, $entry->id);
 $DB->delete_records('diary_entries', ['id' => $entry->id]);
+diary_update_grades($diary, $entry->userid);
 diary_sync_completion_state($course, $cm, $entry->userid, $diary);
 
 // Handle tags using core Tag API (preferred way).

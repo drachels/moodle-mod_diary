@@ -642,6 +642,8 @@ function diary_supports($feature) {
             return true;
         case FEATURE_GRADE_HAS_GRADE:
             return true;
+        case FEATURE_ADVANCED_GRADING:
+            return true;
         case FEATURE_GRADE_OUTCOMES:
             return false;
         case FEATURE_GROUPS:
@@ -1097,6 +1099,7 @@ function diary_reset_userdata($data) {
                 // Delete any files that may exist.
                 $fs->delete_area_files($datacontext->id, 'mod_diary', 'content');
 
+                \core_grading\privacy\provider::delete_instance_data($datacontext);
                 $ratingdeloptions->contextid = $datacontext->id;
                 $rm->delete_ratings($ratingdeloptions);
 
@@ -1168,6 +1171,8 @@ function diary_reset_userdata($data) {
                 }
                 $datacontext = context_module::instance($cm->id);
 
+                \core_grading\privacy\provider::delete_instance_data($datacontext);
+                $DB->set_field('diary_entries', 'rating', null, ['diary' => $dataid]);
                 $ratingdeloptions->contextid = $datacontext->id;
                 $rm->delete_ratings($ratingdeloptions);
             }

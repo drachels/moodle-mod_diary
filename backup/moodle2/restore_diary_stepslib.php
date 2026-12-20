@@ -180,6 +180,7 @@ class restore_diary_activity_structure_step extends restore_activity_structure_s
 
         $newid = $DB->insert_record('diary_entries', $diaryentry);
         $this->set_mapping('diary_entry', $oldid, $newid);
+        $this->set_mapping(restore_gradingform_plugin::itemid_mapping('entry'), $oldid, $newid);
     }
 
     /**

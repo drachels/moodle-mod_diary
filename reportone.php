@@ -60,7 +60,10 @@ if (!$sortoption = get_user_preferences('sortoption')) {
 }
 
 // Get the single entry.
-$entry = $DB->get_record('diary_entries', ['id' => $entryid, 'userid' => $user]);
+$entry = $DB->get_record('diary_entries', ['id' => $entryid, 'userid' => $user, 'diary' => $diary->id], '*', MUST_EXIST);
+if (!\mod_diary\local\entry_grading::can_access_author($context, $cm, $entry->userid)) {
+    throw new moodle_exception('notingroup');
+}
 
 // Header with additional info in the url.
 $PAGE->set_url(

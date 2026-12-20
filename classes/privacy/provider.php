@@ -77,7 +77,7 @@ class provider implements
             ],
             'privacy:metadata:diary_entries'
         );
-        return $collection;
+        return $collection->add_subsystem_link('core_grading', 'privacy:metadata:core_grading');
     }
 
     /** @var int */
@@ -206,11 +206,11 @@ class provider implements
             LEFT JOIN {diary_prompts} dp
                    ON dp.id = de.promptid
                 WHERE c.id $contextsql
-                  AND ((de.userid = 0 OR de.userid = :userid1) AND (de.promptid = 0))
+                  AND (((de.userid = 0 OR de.userid = :userid1) AND (de.promptid = 0))
                    OR ((de.userid = 0 OR de.userid = :userid2)
                           AND (dp.diaryid = de.diary)
                           AND (dp.datestart < de.timecreated)
-                          AND (dp.datestop > de.timecreated))
+                          AND (dp.datestop > de.timecreated)))
                 ORDER BY cm.id, de.id DESC
         ";
 
@@ -230,6 +230,7 @@ class provider implements
             }
 
             $itemdata[] = (object)[
+                'id' => $diary->id,
                 'diary' => $diary->diary,
                 'promptid' => $diary->promptid,
                 'promptdatestart' => $diary->promptdatestart ? transform::datetime($diary->promptdatestart) : '',
@@ -267,6 +268,13 @@ class provider implements
         // Merge with diary data and write it.
         $contextdata = (object)array_merge((array)$contextdata, ['items' => $items]);
         writer::with_context($context)->export_data([], $contextdata);
+        foreach ($items as $item) {
+            \core_grading\privacy\provider::export_item_data(
+                $context,
+                (int)$item->id,
+                [get_string('gradeitem:entry', 'diary'), (string)$item->id]
+            );
+        }
 
         // Write generic module intro files.
         helper::export_context_files($context, $user);
@@ -294,8 +302,9 @@ class provider implements
         }
 
         // Delete the diary entries.
-        $itemids = $DB->get_fieldset_select('diary_entries', 'id', 'diary = ?', [$cm->instance]);
+        $itemids = $DB->get_fieldset_select('diary_entries', 'id', 'diary = ? AND userid <> 0', [$cm->instance]);
         if ($itemids) {
+            \core_grading\privacy\provider::delete_data_for_instances($context, $itemids);
             $DB->delete_records_select('diary_entries', 'diary = ? AND userid <> 0', [$cm->instance]);
         }
     }
@@ -320,12 +329,11 @@ class provider implements
             if (!$cm = get_coursemodule_from_id('diary', $context->instanceid)) {
                 continue;
             }
-            $itemids = $DB->get_fieldset_select('diary_entries', 'id', 'diary = ?', [$cm->instance]);
+            $params = ['diary' => $cm->instance, 'userid' => $userid];
+            $itemids = $DB->get_fieldset_select('diary_entries', 'id', 'diary = :diary AND userid = :userid', $params);
             if ($itemids) {
-                [$isql, $params] = $DB->get_in_or_equal($itemids, SQL_PARAMS_NAMED);
-                $params['userid'] = $userid;
-                $params = ['instanceid' => $cm->instance, 'userid' => $userid];
-                $DB->delete_records_select('diary_entries', 'diary = :instanceid AND userid = :userid', $params);
+                \core_grading\privacy\provider::delete_data_for_instances($context, $itemids);
+                $DB->delete_records('diary_entries', $params);
             }
         }
     }
@@ -349,17 +357,18 @@ class provider implements
             return;
         }
 
-        // Prepare SQL to gather all completed IDs.
-        $itemids = $DB->get_fieldset_select('diary_entries', 'id', 'diary = ?', [$cm->instance]);
-        [$itsql, $itparams] = $DB->get_in_or_equal($itemids, SQL_PARAMS_NAMED);
         $userids = $userlist->get_userids();
+        if (!$userids) {
+            return;
+        }
         [$insql, $inparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
 
-        // Delete user-created personal diary entries items.
-        $DB->delete_records_select(
-            'diary_entries',
-            "userid $insql AND diary = :diaryid",
-            array_merge($inparams, ['diaryid' => $cm->instance])
-        );
+        $select = "userid $insql AND diary = :diaryid";
+        $params = $inparams + ['diaryid' => $cm->instance];
+        $itemids = $DB->get_fieldset_select('diary_entries', 'id', $select, $params);
+        if ($itemids) {
+            \core_grading\privacy\provider::delete_data_for_instances($context, $itemids);
+            $DB->delete_records_select('diary_entries', $select, $params);
+        }
     }
 }

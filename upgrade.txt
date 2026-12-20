@@ -85,7 +85,31 @@ Before release, run the checklist in mod/diary/RELEASE_RUN_SHEET.md.
 20260906 Diary_1549 - Feature Request - Modify Sequestial prompts to proceed upon
     successful completion of current prompt.
 
-=== 5.2.x === pending
+=== 5.2.1 === pending
+20261020 Diary_1574 - Feature Request - Need to be able to define/use scoring rubrics.
+    2026121901 Progress - Added Moodle Advanced grading support for individual
+        Diary entries. Teachers can select any installed advanced grading method,
+        such as Rubric, Marking guide, or Checklist, configure its form, and grade
+        entries from the browser report.
+    2026121902 Progress - Advanced grading scores are saved as the entry rating
+        and continue through Diary's existing rating aggregation and gradebook
+        flow. The Moodle app can still save written feedback; entry grading with
+        an advanced method is done in the browser. Added grading-form privacy and
+        backup/restore handling.
+    2026121903 Verified - Added PHPUnit coverage for the settings selector,
+        rubric grade aggregation, and Checklist grading with a scale.
+    2026121904 Fixed - Opening Diary settings could warn "foreach() argument
+        must be of type array|object, null given" in course/modlib.php because
+        the cached class list did not include the new classes/grades/gradeitems.php.
+        Purged caches and bumped version.php to 2026121900 so sites rebuild their
+        caches during the upgrade.
+    2026121905 Fixed - Clicking "Save all my feedback" in report.php printed the
+        "Feedback updated" notifications before the page header. This put the page
+        in quirks mode, so TinyMCE failed and feedback fell back to plain
+        textareas. The notifications are now buffered and printed after the
+        header. The "not ready" message now says to save the form as ready rather
+        than as a draft, and links to Advanced grading for users who can manage
+        grading forms.
 
 
 === 5.2.0 === (Build: 2026100400)

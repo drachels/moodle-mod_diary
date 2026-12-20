@@ -618,6 +618,14 @@ class mod_diary_mod_form extends moodleform_mod {
         $mform->hideIf($name, 'scale[modgrade_point]', 'in', '|0|1|2|3|4|5|6|7|8|9|10');
 
         $this->standard_coursemodule_elements();
+        $methods = $this->current->_advancedgradingdata['methods'] ?? [];
+        if ($methods) {
+            $field = 'advancedgradingmethod_entry';
+            $selector = $mform->createElement('select', $field, get_string('gradingmethod', 'core_grading'), $methods);
+            $mform->insertElementBefore($selector, 'ratingtime');
+            $mform->addHelpButton($field, 'gradingmethod', 'core_grading');
+            $mform->hideIf($field, 'assessed', 'eq', 0);
+        }
         $this->add_action_buttons();
     }
 

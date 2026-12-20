@@ -100,6 +100,13 @@ class save_feedback extends external_api {
         $newrating = ($params['grade'] < 0) ? null : (int)$params['grade'];
         $newcomment = clean_text((string)$params['feedback'], FORMAT_HTML);
 
+        $advancedgrading = \mod_diary\local\entry_grading::enabled($context, $diary);
+        if ($advancedgrading) {
+            if ($newrating !== null && (string)$newrating !== (string)$entry->rating) {
+                throw new \moodle_exception('advancedgradinguseweb', 'diary');
+            }
+            $newrating = $entry->rating;
+        }
         $ratingchanged = ((string)$entry->rating !== (string)$newrating);
         $commentchanged = ((string)$entry->entrycomment !== (string)$newcomment);
         $changed = ($ratingchanged || $commentchanged);
@@ -121,7 +128,7 @@ class save_feedback extends external_api {
         ];
         $DB->update_record('diary_entries', $update);
 
-        if ((int)$diary->assessed !== 0) {
+        if ((int)$diary->assessed !== 0 && !$advancedgrading) {
             $ratingoptions = new \stdClass();
             $ratingoptions->contextid = $context->id;
             $ratingoptions->component = 'mod_diary';

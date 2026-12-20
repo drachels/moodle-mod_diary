@@ -69,6 +69,9 @@ class results {
         array $entrybyentry
     ) {
         $createdentryid = 0;
+        if (entry_grading::enabled($context, $diary)) {
+            return $createdentryid;
+        }
         foreach ($data as $key => $value) {
             if (strpos((string)$key, 'createzero') !== 0 || empty($value)) {
                 continue;
@@ -719,6 +722,8 @@ class results {
         require_once(__DIR__ . '/../../../../lib/gradelib.php');
         require_once($CFG->dirroot . '/rating/lib.php');
         $canrate = has_capability('mod/diary:rate', $context);
+        $advancedgrading = entry_grading::enabled($context, $diary);
+        $caneditrating = $canrate && !$advancedgrading;
         // 20210705 Added new activity color setting.
         $dcolor4 = $diary->entrytextbgc;
         $bordercssvars = diary_get_border_css_vars($diary->id);
@@ -871,7 +876,7 @@ class results {
                  available because the activity is currently closed.';
             }
 
-            if ($allowemptygrading && has_capability('mod/diary:manageentries', $context)) {
+            if ($allowemptygrading && !$advancedgrading && has_capability('mod/diary:manageentries', $context)) {
                 echo '<p><input class="btn btn-warning btn-sm diary-btn-rounded"
                     role="button"
                         name="createzero' . $user->id . '"
@@ -967,7 +972,7 @@ class results {
             // 20241203 Modified to work for the three report pages.
             // 20260209 Modified to update the system rating based on the rating for this entry.
             if ($param1 == get_string('addtofeedback', 'diary')) {
-                if ($canrate && $diary->assessed > 0) {
+                if ($caneditrating && $diary->assessed > 0) {
                     // Set rating from autorating calculation.
                     $entry->rating = $currentratingdata;
                 }
@@ -979,7 +984,7 @@ class results {
                 // Save changes to the diary entry.
                 $DB->update_record('diary_entries', $entry, $bulk = false);
 
-                if ($canrate && $diary->assessed > 0) {
+                if ($caneditrating && $diary->assessed > 0) {
                     // Ensure core mdl_rating record exists/updated (using the existing $context).
                     global $USER;  // The teacher.
 
@@ -1025,14 +1030,14 @@ class results {
                 $currententry = $DB->get_record('diary_entries', ['id' => $entry->id]);
                 if ($currententry) {
                     $hadfeedback = trim(strip_tags((string)$currententry->entrycomment)) !== '';
-                    $hadrating = $canrate && $currententry->rating !== null && $currententry->rating !== '';
+                    $hadrating = $caneditrating && $currententry->rating !== null && $currententry->rating !== '';
 
                     // Only clear and notify when there is something to clear.
                     if ($hadfeedback || $hadrating) {
                         $clearupdate = new StdClass();
                         $clearupdate->id = $currententry->id;
                         $clearupdate->entrycomment = null;
-                        if ($canrate) {
+                        if ($caneditrating) {
                             $clearupdate->rating = null;
                         }
                         $clearupdate->teacher = $USER->id;
@@ -1040,7 +1045,7 @@ class results {
                         $clearupdate->mailed = 0;
                         $DB->update_record('diary_entries', $clearupdate, false);
 
-                        if ($canrate) {
+                        if ($caneditrating) {
                             $DB->delete_records('rating', [
                                 'contextid' => $context->id,
                                 'component' => 'mod_diary',
@@ -1054,7 +1059,7 @@ class results {
                         }
                         self::send_feedback_cleared_notification($context, $course, $diary, $entry);
 
-                        if ($canrate) {
+                        if ($caneditrating) {
                             $entry->rating = null;
                         }
                         $entry->entrycomment = null;
@@ -1112,7 +1117,25 @@ class results {
                 );
             }
 
-            if ($diary->assessed > 0) {
+            if ($advancedgrading) {
+                echo isset($grades[$entry->rating]) ? s($grades[$entry->rating]) : get_string('nograde');
+                if ($canrate && empty($gradingdisabled) && entry_grading::can_access_author($context, $cm, $entry->userid)) {
+                    if (entry_grading::manager($context)->get_active_controller()) {
+                        $url = new moodle_url('/mod/diary/grade_entry.php', ['id' => $cm->id, 'entryid' => $entry->id]);
+                        echo ' ' . html_writer::link($url, get_string('advancedgradingentry', 'diary'));
+                    } else {
+                        echo ' ' . get_string('advancedgradingnotready', 'diary');
+                        if (has_capability('moodle/grade:managegradingforms', $context)) {
+                            $manageurl = new moodle_url('/grade/grading/manage.php', [
+                                'contextid' => $context->id,
+                                'component' => 'mod_diary',
+                                'area' => 'entry',
+                            ]);
+                            echo ' ' . html_writer::link($manageurl, get_string('gradingmanagement', 'core_grading'));
+                        }
+                    }
+                }
+            } else if ($diary->assessed > 0) {
                 if ($canrate) {
                     echo html_writer::select($grades, 'r' . $entry->id, $entry->rating, get_string("nograde") . '...', $attrs);
                 } else {
@@ -1177,7 +1200,7 @@ class results {
      * @param array $grades
      */
     public static function diary_print_feedback($course, $entry, $grades) {
-        global $CFG, $DB, $OUTPUT;
+        global $CFG, $DB, $OUTPUT, $PAGE, $USER;
 
         require_once($CFG->dirroot . '/lib/gradelib.php');
 
@@ -1257,6 +1280,16 @@ class results {
         // Feedback text.
         // Original code, echo format_text($entry->entrycomment, FORMAT_PLAIN); followed by new code.
         echo format_text($entry->entrycomment, FORMAT_HTML);
+        $gradeitem = $gradinginfo->items[0] ?? null;
+        if (
+            $gradeitem && empty($gradeitem->hidden) && empty($gradeitem->grades[$entry->userid]->hidden)
+                && (int)$USER->id === (int)$entry->userid && $entry->rating !== null
+        ) {
+            $controller = entry_grading::manager($PAGE->context)->get_active_controller();
+            if ($controller) {
+                echo $controller->render_grade($PAGE, $entry->id, $gradinginfo, '', false);
+            }
+        }
         echo '</td></tr></table>';
     }
 
@@ -1839,7 +1872,7 @@ class results {
         global $DB, $CFG, $OUTPUT, $USER, $SESSION;
 
         confirm_sesskey();
-        $canrate = has_capability('mod/diary:rate', $context);
+        $canrate = has_capability('mod/diary:rate', $context) && !entry_grading::enabled($context, $diary);
         $feedback = [];
         $data = (array) $data;
         // My single data entry contains id, sesskey, and three other items, entry, feedback, and ???

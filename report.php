@@ -261,7 +261,10 @@ if ($data = data_submitted()) {
 
     // Only run full feedback persistence on explicit Save-all submit.
     if (!empty($postdata['saveallfeedback'])) {
+        // Hold the save notifications until after the page header so the page stays in standards mode for TinyMCE.
+        ob_start();
         results::diary_entries_feedback_update($cm, $context, $diary, $data, $entrybyuser, $entrybyentry);
+        $feedbacknotifications = ob_get_clean();
     }
 
     // 20260215 Re-fetch entries from database to display updated values after feedback save.
@@ -299,6 +302,7 @@ if ($data = data_submitted()) {
 }
 
 echo $OUTPUT->header();
+echo $feedbacknotifications ?? '';
 echo $OUTPUT->heading($diaryname);
 
 // 20240927 Working on new filter for user firstname and lastname. This from moodle/user/index.php file line 103.

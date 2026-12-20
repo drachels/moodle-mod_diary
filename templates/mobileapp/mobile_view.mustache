@@ -265,6 +265,11 @@
                             <label style="display: block; color: #666; font-size: 12px; margin-bottom: 5px;">
                                 {{#str}}rating, mod_diary{{/str}}
                             </label>
+                            {{#advancedgrading}}
+                            <input type="hidden" name="grade" value="-1">
+                            <p>{{entryrating}}. {{#str}}advancedgradinguseweb, mod_diary{{/str}}</p>
+                            {{/advancedgrading}}
+                            {{^advancedgrading}}
                             <select name="grade"
                                     data-role="grade-visible"
                                     style="width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 4px; background: white; -webkit-appearance: none;">
@@ -273,6 +278,7 @@
                                     <option value="{{val}}" {{selected}}>{{label}}</option>
                                 {{/gradeoptions}}
                             </select>
+                            {{/advancedgrading}}
                             {{#averagegrade}}<p style="margin: 8px 0 0; color: #666;">{{averagegrade}}</p>{{/averagegrade}}
                         </div>
 
