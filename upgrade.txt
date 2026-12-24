@@ -21,7 +21,6 @@ Before release, run the checklist in mod/diary/RELEASE_RUN_SHEET.md.
     in results.php.
 20211231 Diary_801 - Need to change the message that is shown when needing feedback
     or rating.
-20220101 Diary_802 - Error matching behavior on mod_form.php is not implemented in code.
 20220123 Diary_811 - Have alias language strings but no code to use them.
 20220309 Diary_828 - Need a general feedback that students can see after saving an entry.
 20220629 Diary_878 - I think I need to add Whole Diary Grade as an option to Rating.
@@ -86,6 +85,14 @@ Before release, run the checklist in mod/diary/RELEASE_RUN_SHEET.md.
     successful completion of current prompt.
 
 === 5.2.1 === pending
+20220101 Diary_802bt - Error matching behavior on mod_form.php is not implemented in code.
+    2026122401 Fixed - Common errors ignored the Diary's Error matching behavior
+        settings and used each glossary entry's own full word and case settings,
+        so "Match full words only" still flagged partial words such as "pita" in
+        "capitalism". diarystats::get_common_errors() now uses the Diary settings
+        for entries that are not auto-linked, and keeps the glossary entry's own
+        settings for auto-linked entries, matching Essay (auto-grade). Added
+        tests/diarystats_test.php.
 20261020 Diary_1574 - Feature Request - Need to be able to define/use scoring rubrics.
     2026121901 Progress - Added Moodle Advanced grading support for individual
         Diary entries. Teachers can select any installed advanced grading method,
@@ -110,7 +117,38 @@ Before release, run the checklist in mod/diary/RELEASE_RUN_SHEET.md.
         header. The "not ready" message now says to save the form as ready rather
         than as a draft, and links to Advanced grading for users who can manage
         grading forms.
-
+20261224 Diary_1599bt - Prompt autograde rules using OR, such as "Next OR Then", are
+    only sometimes detected.
+    2026122402 Fixed - Exact and Regex rules treated OR as literal text, so they
+        never matched. Contains rules with Full match only applied the word
+        boundary to the first and last alternative, so "Next OR Then" also matched
+        "Nextdoor". All match types now accept any alternative separated by an
+        uppercase OR, double quotes around each alternative are optional, and Full
+        match applies to every alternative. The prompt editor intro explains OR.
+        Added tests in tests/diarystats_test.php.
+    2026122407 Fixed - The prompt editor intro no longer says the rules "will be
+        applied when scoring integration is enabled". It now says they are applied
+        to the rating suggestion when automatic rating is enabled.
+20261224 Diary_1600bt - Entries rated before the Diary settings or prompt autograde
+    rules changed are not marked as needing to be regraded.
+    2026122403 Added - Teachers now see red warnings on the report pages when
+        auto-rating is on, the entry has a saved rating, Advanced grading is off,
+        and the gradebook grade is not locked or overridden. One warning shows
+        when the Diary settings or the entry's prompt autograde rules were saved
+        after the entry was rated. The other shows when a rating saved with "Add
+        to feedback" no longer matches the rating autograde calculates now.
+        Students do not see these warnings. Added tests/results_test.php.
+    2026122404 Fixed - "Add to feedback" did not record the grading teacher or
+        timemarked, so the "needs regrade" warning stayed after using it.
+    2026122405 Known limitations - Any save of the Diary settings, including an
+        unrelated change, triggers the settings warning. Deleting a rule, changing
+        a prompt's limits, or editing the glossary leaves no timestamp, so those
+        changes are only caught when the calculated rating differs.
+    2026122406 Changed - The settings check compares with timemarked. Rated
+        entries without a timemarked, such as those rated with the older "Add to
+        feedback", now fall back to the entry's timemodified instead of being
+        skipped. Settings saved after the student's last edit but before the
+        teacher rated do not warn, because re-rating could not clear that warning.
 
 === 5.2.0 === (Build: 2026100400)
 20201014 Diary_631r - When activity is not rated, the tool bar should hide rating

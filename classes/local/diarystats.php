@@ -135,12 +135,13 @@ class diarystats {
             $entryids = [];
             if ($entries = $DB->get_records('glossary_entries', ['glossaryid' => $cm->instance], 'concept')) {
                 foreach ($entries as $entry) {
+                    [$fullmatch, $casesensitive] = self::get_error_match_settings($entry, $diary);
                     if (
                         $match = self::glossary_diaryentry_search_text(
                             $entry->concept,
                             $text,
-                            (int)$entry->fullmatch,
-                            (int)$entry->casesensitive,
+                            $fullmatch,
+                            $casesensitive,
                             (int)$diary->errorignorebreaks
                         )
                     ) {
@@ -158,12 +159,13 @@ class diarystats {
                 if ($aliases = $DB->get_records_select('glossary_alias', "entryid $select", $params)) {
                     foreach ($aliases as $alias) {
                         $entry = $entries[$alias->entryid];
+                        [$fullmatch, $casesensitive] = self::get_error_match_settings($entry, $diary);
                         if (
                             $match = self::glossary_diaryentry_search_text(
                                 $alias->alias,
                                 $text,
-                                (int)$entry->fullmatch,
-                                (int)$entry->casesensitive,
+                                $fullmatch,
+                                $casesensitive,
                                 (int)$diary->errorignorebreaks
                             )
                         ) {
@@ -210,6 +212,23 @@ class diarystats {
             }
         }
         return [$errors, $errortext, count($errors) * $percent];
+    }
+
+    /**
+     * Get the full-word and case matching settings to use for a common error glossary entry.
+     *
+     * Glossary entries that are auto-linked keep their own matching settings. Otherwise,
+     * the Diary's Error matching behavior settings are used.
+     *
+     * @param stdClass $entry The glossary entry.
+     * @param stdClass $diary The settings for this diary activity.
+     * @return int[] [$fullmatch, $casesensitive]
+     */
+    public static function get_error_match_settings($entry, $diary) {
+        if (empty($entry->usedynalink)) {
+            return [(int)!empty($diary->errorfullmatch), (int)!empty($diary->errorcasesensitive)];
+        }
+        return [(int)$entry->fullmatch, (int)$entry->casesensitive];
     }
 
     /**
@@ -365,7 +384,7 @@ class diarystats {
         $regexp = preg_quote($regexp, '/');
         $regexp = strtr($regexp, self::$flipmetachars);
         if ($fullmatch) {
-            $regexp = "\\b$regexp\\b";
+            $regexp = "\\b(?:$regexp)\\b";
         }
         $regexp = "/$regexp/u"; // Unicode match.
         if (empty($casesensitive)) {
@@ -426,43 +445,11 @@ class diarystats {
             $result->totalweight += $weight;
 
             $matched = false;
-            $matchtype = (int)$rule->matchtype;
-            if ($matchtype === 2) {
-                $modifiers = 'u';
-                if (empty($rule->casesensitive)) {
-                    $modifiers .= 'i';
+            foreach (self::get_autograde_rule_alternatives($phrase) as $alternative) {
+                if (self::autograde_rule_alternative_matches($alternative, $text, $rule)) {
+                    $matched = true;
+                    break;
                 }
-                if (!empty($rule->ignorebreaks)) {
-                    $modifiers .= 's';
-                }
-                $regexp = '/' . str_replace('/', '\\/', $phrase) . '/' . $modifiers;
-                $test = @preg_match($regexp, $text);
-                if ($test === false) {
-                    $matched = !empty(self::search_text($phrase, $text, false, $rule->casesensitive, $rule->ignorebreaks));
-                } else {
-                    $matched = ($test === 1);
-                }
-            } else if ($matchtype === 1) {
-                // Exact mode means literal phrase search (no alias expansion and no regex parsing).
-                $haystack = (string)$text;
-                $needle = (string)$phrase;
-                if (!empty($rule->ignorebreaks)) {
-                    $haystack = preg_replace('/\s+/u', ' ', $haystack);
-                    $needle = preg_replace('/\s+/u', ' ', $needle);
-                }
-                if (empty($rule->casesensitive)) {
-                    $haystack = core_text::strtolower($haystack);
-                    $needle = core_text::strtolower($needle);
-                }
-                $matched = (core_text::strpos($haystack, $needle) !== false);
-            } else {
-                $matched = !empty(self::search_text(
-                    $phrase,
-                    $text,
-                    (int)$rule->fullmatch,
-                    $rule->casesensitive,
-                    $rule->ignorebreaks
-                ));
             }
 
             if ($matched) {
@@ -482,6 +469,79 @@ class diarystats {
         }
 
         return $result;
+    }
+
+    /**
+     * Split a prompt autograde rule phrase into its OR alternatives.
+     *
+     * Alternatives are separated by an uppercase OR surrounded by white space.
+     * Double quotes around an alternative are removed.
+     *
+     * @param string $phrase The rule phrase.
+     * @return string[] The non-empty alternatives.
+     */
+    public static function get_autograde_rule_alternatives($phrase) {
+        $alternatives = [];
+        foreach (preg_split('/\s+OR\s+/u', trim((string)$phrase)) as $alternative) {
+            $alternative = trim($alternative);
+            if (preg_match('/^(?:"(.+)"|\x{201C}(.+)\x{201D})$/us', $alternative, $quoted)) {
+                $alternative = trim($quoted[1] !== '' ? $quoted[1] : $quoted[2]);
+            }
+            if ($alternative !== '') {
+                $alternatives[] = $alternative;
+            }
+        }
+        return $alternatives;
+    }
+
+    /**
+     * Whether one alternative of a prompt autograde rule matches the entry text.
+     *
+     * @param string $alternative One alternative from the rule phrase.
+     * @param string $text Plain entry text.
+     * @param stdClass $rule The prompt autograde rule.
+     * @return bool
+     */
+    protected static function autograde_rule_alternative_matches($alternative, $text, $rule) {
+        $matchtype = (int)$rule->matchtype;
+        if ($matchtype === 2) {
+            $modifiers = 'u';
+            if (empty($rule->casesensitive)) {
+                $modifiers .= 'i';
+            }
+            if (!empty($rule->ignorebreaks)) {
+                $modifiers .= 's';
+            }
+            $regexp = '/' . str_replace('/', '\\/', $alternative) . '/' . $modifiers;
+            $test = @preg_match($regexp, $text);
+            if ($test === false) {
+                return !empty(self::search_text($alternative, $text, false, $rule->casesensitive, $rule->ignorebreaks));
+            }
+            return ($test === 1);
+        }
+
+        if ($matchtype === 1) {
+            // Exact mode means literal phrase search (no alias expansion and no regex parsing).
+            $haystack = (string)$text;
+            $needle = $alternative;
+            if (!empty($rule->ignorebreaks)) {
+                $haystack = preg_replace('/\s+/u', ' ', $haystack);
+                $needle = preg_replace('/\s+/u', ' ', $needle);
+            }
+            if (empty($rule->casesensitive)) {
+                $haystack = core_text::strtolower($haystack);
+                $needle = core_text::strtolower($needle);
+            }
+            return (core_text::strpos($haystack, $needle) !== false);
+        }
+
+        return !empty(self::search_text(
+            $alternative,
+            $text,
+            (int)$rule->fullmatch,
+            $rule->casesensitive,
+            $rule->ignorebreaks
+        ));
     }
 
     /**

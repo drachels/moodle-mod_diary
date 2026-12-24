@@ -980,6 +980,9 @@ class results {
                 // Build and append the feedback text.
                 $feedbacktext .= $statsdata . $comerrdata . $autoratingdata;
                 $entry->entrycomment .= $feedbacktext;  // Adjust if you want different concatenation.
+                // Adding autograde feedback is grading, so record when and by whom.
+                $entry->teacher = $USER->id;
+                $entry->timemarked = time();
 
                 // Save changes to the diary entry.
                 $DB->update_record('diary_entries', $entry, $bulk = false);
@@ -1157,6 +1160,9 @@ class results {
             } else if ($entry->timemarked) {
                 echo ' <span class="lastedit"> ' . userdate($entry->timemarked) . '</span>';
             }
+            if ($caneditrating && empty($gradingdisabled) && $hasrating) {
+                echo self::autograde_warning($entry, $diary, $currentratingdata);
+            }
             echo $gradebookgradestr;
 
             // 20200816 Added overall rating type and rating.
@@ -1189,6 +1195,105 @@ class results {
             echo '</td></tr>';
         }
         echo '</table>';
+    }
+
+    /**
+     * Teacher-only warning that a saved rating may no longer match the autograde settings.
+     *
+     * Settings changes are detected by comparing when the entry was rated with when the Diary settings
+     * or the entry's prompt autograde rules were last saved. Other changes, such as glossary edits,
+     * are detected by recalculating, but only for ratings saved with "Add to feedback".
+     *
+     * @param stdClass $entry The diary entry with its saved rating.
+     * @param stdClass $diary The diary settings.
+     * @param mixed $currentratingdata The rating autograde calculates now, or null/'' if none.
+     * @return string HTML warning, or '' if none applies.
+     */
+    public static function autograde_warning($entry, $diary, $currentratingdata) {
+        if (empty($diary->enableautorating) || $diary->assessed <= 0) {
+            return '';
+        }
+        $messages = [];
+        $settingschanged = self::autograde_settings_changed($entry, $diary);
+        if ($settingschanged) {
+            $messages[] = get_string('autogradesettingschanged', 'diary');
+        }
+        if (
+            self::autograde_rating_outdated($entry, $diary, $currentratingdata)
+            && ($settingschanged || self::rated_with_autograde($entry))
+        ) {
+            $messages[] = get_string('autogradeoutdated', 'diary', (object)[
+                'current' => (int)round((float)$currentratingdata),
+                'saved' => (int)$entry->rating,
+                'addtofeedback' => get_string('addtofeedback', 'diary'),
+            ]);
+        }
+        return $messages ? ' <span class="needsedit">' . implode(' ', $messages) . '</span>' : '';
+    }
+
+    /**
+     * Whether the Diary settings or the entry's prompt autograde rules were saved after the entry was rated.
+     *
+     * The rating time is timemarked. Ratings saved without a timemarked, such as those saved by older
+     * versions of "Add to feedback", fall back to the entry's timemodified.
+     *
+     * @param stdClass $entry The diary entry.
+     * @param stdClass $diary The diary settings.
+     * @return bool
+     */
+    public static function autograde_settings_changed($entry, $diary) {
+        global $DB;
+        static $rulestimes = [];
+
+        $ratedtime = !empty($entry->timemarked) ? (int)$entry->timemarked : (int)($entry->timemodified ?? 0);
+        if ($ratedtime <= 0) {
+            return false;
+        }
+        $changed = (int)$diary->timemodified;
+        $promptid = (int)$entry->promptid;
+        if ($promptid > 0) {
+            if (!array_key_exists($promptid, $rulestimes)) {
+                $rulestimes[$promptid] = (int)$DB->get_field_sql(
+                    'SELECT MAX(timemodified) FROM {diary_prompt_autograde_rules} WHERE promptid = ?',
+                    [$promptid]
+                );
+            }
+            $changed = max($changed, $rulestimes[$promptid]);
+        }
+        return $changed > $ratedtime;
+    }
+
+    /**
+     * Whether the saved feedback shows the rating was added with "Add to feedback".
+     *
+     * Advanced grading forms and ratings chosen by hand do not add the autograde results to the feedback.
+     *
+     * @param stdClass $entry The diary entry.
+     * @return bool
+     */
+    public static function rated_with_autograde($entry) {
+        $marker = trim(explode('{', get_string('currpotrating', 'diary'))[0]);
+        return $marker !== '' && str_contains((string)$entry->entrycomment, $marker);
+    }
+
+    /**
+     * Whether autograde now calculates a different rating than the one saved for an entry.
+     *
+     * The saved rating is a whole number, so the calculated rating is rounded before comparing.
+     *
+     * @param stdClass $entry The diary entry with its saved rating.
+     * @param stdClass $diary The diary settings.
+     * @param mixed $currentratingdata The rating autograde calculates now, or null/'' if none.
+     * @return bool
+     */
+    public static function autograde_rating_outdated($entry, $diary, $currentratingdata) {
+        if (empty($diary->enableautorating) || $diary->assessed <= 0 || $diary->scale <= 0) {
+            return false;
+        }
+        if ($entry->rating === null || $entry->rating === '' || !is_numeric($currentratingdata)) {
+            return false;
+        }
+        return (int)round((float)$currentratingdata) !== (int)$entry->rating;
     }
 
     /**
