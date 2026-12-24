@@ -174,4 +174,134 @@ final class entry_grading_test extends \advanced_testcase {
         $this->assertEquals(2, $DB->get_field('diary_entries', 'rating', ['id' => $entry->id]));
         $this->assertEquals(2, diary_get_user_grades($diary, $student->id)[$student->id]->rawgrade);
     }
+
+    /**
+     * Create a rated Diary with one entry and select a grading method for it.
+     *
+     * @param int $scale Diary scale (positive for points, negative for a scale id).
+     * @param string $method Grading method.
+     * @return array [course, student, diary, cm, context, manager, entry]
+     */
+    private function create_rated_entry(int $scale, string $method): array {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/diary/lib.php');
+        require_once($CFG->dirroot . '/rating/lib.php');
+        require_once($CFG->dirroot . '/grade/grading/lib.php');
+        if (!isset(\grading_manager::available_methods()[$method])) {
+            $this->markTestSkipped("The {$method} advanced grading plugin is not installed.");
+        }
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $student = $generator->create_and_enrol($course, 'student');
+        $module = $generator->create_module('diary', [
+            'course' => $course->id, 'scale' => $scale, 'assessed' => RATING_AGGREGATE_AVERAGE,
+        ]);
+        $cm = get_coursemodule_from_id('diary', $module->cmid, 0, false, MUST_EXIST);
+        $context = context_module::instance($cm->id);
+        $diary = $DB->get_record('diary', ['id' => $cm->instance], '*', MUST_EXIST);
+        $manager = entry_grading::manager($context);
+        $manager->set_active_method($method);
+        $entry = (object)['diary' => $diary->id, 'userid' => $student->id, 'text' => 'Diary entry'];
+        $entry->id = $DB->insert_record('diary_entries', $entry);
+        return [$course, $student, $diary, $cm, $context, $manager, $entry];
+    }
+
+    /**
+     * A Marking guide grades an entry, and regrading replaces the single entry rating.
+     */
+    public function test_marking_guide_grades_and_regrades_an_entry(): void {
+        global $DB, $USER;
+        [$course, $student, $diary, $cm, $context, $manager, $entry] = $this->create_rated_entry(100, 'guide');
+        $guidegenerator = $this->getDataGenerator()->get_plugin_generator('gradingform_guide');
+        $guidegenerator->get_test_guide($context, 'mod_diary', 'entry');
+        $controller = $manager->get_active_controller();
+        $this->assertInstanceOf(\gradingform_guide_controller::class, $controller);
+        $controller->set_grade_range(make_grades_menu(100));
+
+        // 20/25 + 10/15 = 30/40 = 75%.
+        $instance = $controller->get_or_create_instance(0, $USER->id, $entry->id);
+        $data = $guidegenerator->get_test_form_data($controller, $entry->id, 20, 'Few mistakes', 10, 'Two pictures');
+        entry_grading::save($context, $cm, $diary, $entry, $instance, $data);
+        $this->assertEquals(75, $DB->get_field('diary_entries', 'rating', ['id' => $entry->id]));
+
+        // 25/25 + 15/15 = 100%.
+        $instance = $controller->get_or_create_instance(0, $USER->id, $entry->id);
+        $data = $guidegenerator->get_test_form_data($controller, $entry->id, 25, 'No mistakes', 15, 'Three pictures');
+        entry_grading::save($context, $cm, $diary, $entry, $instance, $data);
+        $this->assertEquals(100, $DB->get_field('diary_entries', 'rating', ['id' => $entry->id]));
+        $this->assertEquals(1, $DB->count_records('rating', ['contextid' => $context->id]));
+        $item = grade_get_grades($course->id, 'mod', 'diary', $diary->id, $student->id)->items[0];
+        $this->assertEquals(100, $item->grades[$student->id]->grade);
+    }
+
+    /**
+     * A third-party Ranged rubric uses ranged and fixed level scores for an entry.
+     */
+    public function test_ranged_rubric_grades_an_entry(): void {
+        global $DB, $USER;
+        [, $student, $diary, $cm, $context, $manager, $entry] = $this->create_rated_entry(100, 'rubric_ranges');
+        $rubricgenerator = $this->getDataGenerator()->get_plugin_generator('gradingform_rubric_ranges');
+        $rubricgenerator->get_test_rubric_ranges($context, 'mod_diary', 'entry');
+        $controller = $manager->get_active_controller();
+        $this->assertInstanceOf(\gradingform_rubric_ranges_controller::class, $controller);
+        $controller->set_grade_range(make_grades_menu(100));
+
+        // Ranged 7/10 + fixed 2/2 = 9/12 = 75%.
+        $instance = $controller->get_or_create_instance(0, $USER->id, $entry->id);
+        $data = $rubricgenerator->get_test_form_data($controller, $entry->id, 7, 'Some mistakes', 2, 'Pictures');
+        entry_grading::save($context, $cm, $diary, $entry, $instance, $data);
+
+        $this->assertEquals(75, $DB->get_field('diary_entries', 'rating', ['id' => $entry->id]));
+        $this->assertEquals(75, diary_get_user_grades($diary, $student->id)[$student->id]->rawgrade);
+    }
+
+    /**
+     * BTEC marking always returns Refer/Pass/Merit/Distinction (1-4), so it needs the BTEC scale.
+     */
+    public function test_btec_grades_an_entry_on_the_btec_scale(): void {
+        global $DB, $USER;
+        $btecscaleid = (int)$DB->get_field('scale', 'id', ['name' => 'BTEC'], IGNORE_MULTIPLE);
+        [, $student, $diary, $cm, $context, $manager, $entry] = $this->create_rated_entry(-$btecscaleid, 'btec');
+        $this->assertNotEmpty($btecscaleid, 'BTEC scale is created when gradingform_btec is installed.');
+        $controller = $manager->get_controller('btec');
+        $controller->update_definition((object)[
+            'name' => 'Entry BTEC',
+            'status' => \gradingform_controller::DEFINITION_STATUS_READY,
+            'description_editor' => ['text' => '', 'format' => FORMAT_HTML, 'itemid' => 0],
+            'btec' => ['criteria' => [
+                'NEWID1' => ['shortname' => 'P1', 'description' => 'Pass criterion', 'sortorder' => 1],
+                'NEWID2' => ['shortname' => 'M1', 'description' => 'Merit criterion', 'sortorder' => 2],
+                'NEWID3' => ['shortname' => 'D1', 'description' => 'Distinction criterion', 'sortorder' => 3],
+            ]],
+        ]);
+        $controller = $manager->get_active_controller();
+        $this->assertInstanceOf(\gradingform_btec_controller::class, $controller);
+        $controller->set_grade_range(make_grades_menu($diary->scale));
+        $criteria = [];
+        foreach ($controller->get_definition()->btec_criteria as $id => $criterion) {
+            $criteria[$id] = ['score' => $criterion['shortname'] === 'D1' ? 0 : 1, 'remark' => ''];
+        }
+        $instance = $controller->get_or_create_instance(0, $USER->id, $entry->id);
+        entry_grading::save($context, $cm, $diary, $entry, $instance, ['criteria' => $criteria]);
+
+        $this->assertEquals(\gradingform_btec_controller::MERIT, $DB->get_field('diary_entries', 'rating', ['id' => $entry->id]));
+        $this->assertEquals(
+            \gradingform_btec_controller::MERIT,
+            diary_get_user_grades($diary, $student->id)[$student->id]->rawgrade
+        );
+
+        // On a three-item scale a Distinction (4) is out of range and must be refused.
+        $scale = $this->getDataGenerator()->create_scale(['scale' => 'Low,Middle,High']);
+        $diary->scale = -$scale->id;
+        $controller->set_grade_range(make_grades_menu($diary->scale));
+        foreach ($criteria as $id => $unused) {
+            $criteria[$id]['score'] = 1;
+        }
+        $instance = $controller->get_or_create_instance(0, $USER->id, $entry->id);
+        $this->expectException(\moodle_exception::class);
+        $this->expectExceptionMessage(get_string('advancedgradinginvalidscore', 'mod_diary'));
+        entry_grading::save($context, $cm, $diary, $entry, $instance, ['criteria' => $criteria]);
+    }
 }
